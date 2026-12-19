@@ -4,6 +4,8 @@
 
 Starfront is a minimalist real-time space strategy game in which competing empires battle for control of a procedurally generated galaxy. Capture star systems, increase your production, reinforce vulnerable positions and launch offensives against rival empires.
 
+![](./screenshots/screenshot1.png)
+
 ## Gameplay
 
 Every empire begins with a small territory and a limited military force. Star systems continuously produce ships, allowing empires to expand their territories and increase their military strength.
@@ -19,7 +21,7 @@ Victory belongs to the empire that conquers the galaxy.
 | Action | Control |
 | --- | --- |
 | Select one of your systems | Left mouse button |
-| Send a fleet to a neighboring system | Right mouse button |
+| Send a fleet to a system | Right mouse button |
 | Set fleet size to 25% | `1` |
 | Set fleet size to 50% | `2` |
 | Set fleet size to 75% | `3` |
@@ -50,6 +52,6 @@ python main.py
 
 Starfront originated from an early development version of [Dominus Stellarum](https://github.com/hermonochy/Dominus-Stellarum), a more extensive galactic strategy game.
 
-Although the two games share a common ancestry, they offer substantially different experiences. Dominus Stellarum focuses on complex strategic interactions, diplomacy, internal instability and unpredictable galactic warfare, while Starfront preserves a simpler and more focused approach to conquest.
+Although the two games share a common ancestry, they offer substantially different experiences. Dominus Stellarum focuses on complex strategic interactions, diplomacy, internal instability and unpredictable galactic warfare, while Starfront preserves a simpler approach to conquest.
 
 Starfront is intended to stand as an independent game in its own right, rather than as a demo or incomplete edition of Dominus Stellarum.
