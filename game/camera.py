@@ -60,8 +60,6 @@ class Camera:
             - world_before * self.zoom
         )
 
-        self._clamp_offset()
-
     def begin_drag(
         self,
         position: tuple[float, float],
