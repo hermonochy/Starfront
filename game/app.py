@@ -100,17 +100,17 @@ class GameApp:
 
         pygame.quit()
 
+    def _game_over(self) -> bool:
+        return (
+            self.galaxy.player_won()
+            or self.galaxy.enemy_won()
+        )
+
     def _game_running(self) -> bool:
         if self.paused:
             return False
 
-        if self.galaxy.player_won():
-            return False
-
-        if self.galaxy.player_defeated():
-            return False
-
-        return True
+        return not self._game_over()
 
     def _handle_events(self) -> None:
         for event in pygame.event.get():
@@ -197,10 +197,7 @@ class GameApp:
             return True
 
         if key == pygame.K_SPACE:
-            if (
-                not self.galaxy.player_won()
-                and not self.galaxy.player_defeated()
-            ):
+            if not self._game_over():
                 self.paused = not self.paused
 
             return True

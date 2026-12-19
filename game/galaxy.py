@@ -698,15 +698,18 @@ class Galaxy:
 
         return None
 
-    def player_defeated(self) -> bool:
-        return not self.empires[
-            config.PLAYER_ID
-        ].alive
-
     def player_won(self) -> bool:
         winner = self.winner()
 
         return (
             winner is not None
             and winner.id == config.PLAYER_ID
+        )
+
+    def enemy_won(self) -> bool:
+        winner = self.winner()
+
+        return (
+            winner is not None
+            and winner.id != config.PLAYER_ID
         )

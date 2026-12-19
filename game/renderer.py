@@ -80,6 +80,11 @@ class Renderer:
         selected = player.selected_system_id
         valid_targets = player.valid_target_ids()
 
+        lane_width = max(
+            2,
+            round(2 * self.camera.zoom),
+        )
+
         for first_id, second_id in galaxy.edges:
             first = galaxy.systems[first_id]
             second = galaxy.systems[second_id]
@@ -110,7 +115,7 @@ class Renderer:
                 ),
                 start,
                 end,
-                3 if highlighted else 1,
+                lane_width + 2 if highlighted else lane_width,
             )
 
     def _draw_fleets(
@@ -486,10 +491,12 @@ class Renderer:
                 galaxy.empires[config.PLAYER_ID].color,
             )
 
-        elif galaxy.player_defeated():
+        elif galaxy.enemy_won():
+            winner = galaxy.winner()
+
             self._draw_end_screen(
                 "DEFEAT",
-                "Your empire has fallen.",
+                f"{winner.name} has conquered the galaxy.",
                 (230, 90, 90),
             )
 
