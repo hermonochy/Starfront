@@ -2,17 +2,10 @@ from . import config
 from .models import Fleet, StarSystem
 
 
-def resolve_fleet_arrival(
-    fleet: Fleet,
-    target: StarSystem,
-) -> None:
-    if target.owner_id == fleet.owner_id:
-        target.ships += fleet.ships
-        return
-
-    attacking_ships = fleet.ships
-    defending_ships = target.ships
-
+def resolve_combat(
+    attacking_ships: float,
+    defending_ships: float,
+) -> tuple[float, float]:
     attacker_losses = (
         defending_ships
         * config.DEFENDER_FIREPOWER
@@ -23,14 +16,23 @@ def resolve_fleet_arrival(
         * config.ATTACKER_FIREPOWER
     )
 
-    attacking_remaining = max(
-        0.0,
-        attacking_ships - attacker_losses,
+    return (
+        max(0.0, attacking_ships - attacker_losses),
+        max(0.0, defending_ships - defender_losses),
     )
 
-    defending_remaining = max(
-        0.0,
-        defending_ships - defender_losses,
+
+def resolve_fleet_arrival(
+    fleet: Fleet,
+    target: StarSystem,
+) -> None:
+    if target.owner_id == fleet.owner_id:
+        target.ships += fleet.ships
+        return
+
+    attacking_remaining, defending_remaining = resolve_combat(
+        fleet.ships,
+        target.ships,
     )
 
     if (

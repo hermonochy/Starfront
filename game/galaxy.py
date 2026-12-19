@@ -7,8 +7,98 @@ from typing import Optional
 import pygame
 
 from . import config
-from .combat import resolve_fleet_arrival
+from .combat import resolve_combat, resolve_fleet_arrival
 from .models import Empire, Fleet, StarSystem
+
+
+def _cross(ax: float, ay: float, bx: float, by: float) -> float:
+    return ax * by - ay * bx
+
+
+def _point_segment_distance(
+    point: pygame.Vector2,
+    start: pygame.Vector2,
+    end: pygame.Vector2,
+) -> float:
+    segment = end - start
+    length_sq = segment.length_squared()
+
+    if length_sq == 0.0:
+        return point.distance_to(start)
+
+    t = max(
+        0.0,
+        min(
+            1.0,
+            (point - start).dot(segment) / length_sq,
+        ),
+    )
+
+    return point.distance_to(start + segment * t)
+
+
+def _segments_intersect(
+    a: pygame.Vector2,
+    b: pygame.Vector2,
+    c: pygame.Vector2,
+    d: pygame.Vector2,
+) -> bool:
+    def orient(
+        p: pygame.Vector2,
+        q: pygame.Vector2,
+        r: pygame.Vector2,
+    ) -> float:
+        return _cross(
+            q.x - p.x,
+            q.y - p.y,
+            r.x - p.x,
+            r.y - p.y,
+        )
+
+    def within(
+        p: pygame.Vector2,
+        q: pygame.Vector2,
+        r: pygame.Vector2,
+    ) -> bool:
+        eps = 1e-6
+
+        return (
+            min(p.x, q.x) - eps <= r.x <= max(p.x, q.x) + eps
+            and min(p.y, q.y) - eps <= r.y <= max(p.y, q.y) + eps
+        )
+
+    eps = 1e-6
+
+    o1 = orient(a, b, c)
+    o2 = orient(a, b, d)
+    o3 = orient(c, d, a)
+    o4 = orient(c, d, b)
+
+    if (
+        (
+            (o1 > eps and o2 < -eps)
+            or (o1 < -eps and o2 > eps)
+        )
+        and (
+            (o3 > eps and o4 < -eps)
+            or (o3 < -eps and o4 > eps)
+        )
+    ):
+        return True
+
+    if abs(o1) <= eps and within(a, b, c):
+        return True
+
+    if abs(o2) <= eps and within(a, b, d):
+        return True
+
+    if abs(o3) <= eps and within(c, d, a):
+        return True
+
+    if abs(o4) <= eps and within(c, d, b):
+        return True
+
+    return False
 
 
 class Galaxy:
@@ -212,13 +302,17 @@ class Galaxy:
                 key=lambda item: item[0],
             )
 
-            for _, other_id in distances[
-                :config.MIN_CONNECTIONS
-            ]:
-                self._connect(
+            connected = 0
+
+            for _, other_id in distances:
+                if connected >= config.MIN_CONNECTIONS:
+                    break
+
+                if self._connect_if_clear(
                     system.id,
                     other_id,
-                )
+                ):
+                    connected += 1
 
         for first in self.systems:
             for second in self.systems[first.id + 1:]:
@@ -241,12 +335,65 @@ class Galaxy:
                 )
 
                 if self.rng.random() < chance:
-                    self._connect(
+                    self._connect_if_clear(
                         first.id,
                         second.id,
                     )
 
         self._ensure_connected()
+
+    def _connect_if_clear(
+        self,
+        first_id: int,
+        second_id: int,
+    ) -> bool:
+        if first_id == second_id:
+            return False
+
+        if self._lane_blocked(first_id, second_id):
+            return False
+
+        self._connect(first_id, second_id)
+        return True
+
+    def _lane_blocked(
+        self,
+        first_id: int,
+        second_id: int,
+    ) -> bool:
+        start = self.systems[first_id].pos
+        end = self.systems[second_id].pos
+
+        for system in self.systems:
+            if system.id in (first_id, second_id):
+                continue
+
+            if (
+                _point_segment_distance(
+                    system.pos,
+                    start,
+                    end,
+                )
+                < config.LANE_CLEARANCE
+            ):
+                return True
+
+        for edge_first, edge_second in self.edges:
+            if (
+                first_id in (edge_first, edge_second)
+                or second_id in (edge_first, edge_second)
+            ):
+                continue
+
+            if _segments_intersect(
+                start,
+                end,
+                self.systems[edge_first].pos,
+                self.systems[edge_second].pos,
+            ):
+                return True
+
+        return False
 
     def _connect(
         self,
@@ -509,7 +656,7 @@ class Galaxy:
                 id=self.next_fleet_id,
                 owner_id=source.owner_id,
                 source_id=source_id,
-                target_id=target_id,
+                target_id=route[1],
                 ships=float(amount),
                 route=route,
                 route_index=1,
@@ -526,19 +673,12 @@ class Galaxy:
         arrived: list[Fleet] = []
 
         for fleet in self.fleets:
-            source = self.systems[
-                fleet.source_id
-            ]
-
-            target = self.systems[
-                fleet.target_id
-            ]
+            source = self.systems[fleet.source_id]
+            target = self.systems[fleet.target_id]
 
             distance = max(
                 1.0,
-                source.pos.distance_to(
-                    target.pos
-                ),
+                source.pos.distance_to(target.pos),
             )
 
             fleet.progress += (
@@ -550,31 +690,62 @@ class Galaxy:
             if fleet.progress < 1.0:
                 continue
 
-            if (
-                fleet.route_index
-                < len(fleet.route) - 1
-            ):
-                fleet.source_id = fleet.target_id
-                fleet.route_index += 1
-                fleet.target_id = fleet.route[
-                    fleet.route_index
-                ]
-                fleet.progress = 0.0
-            else:
-                arrived.append(fleet)
+            arrived.append(fleet)
 
         for fleet in arrived:
-            target = self.systems[
-                fleet.target_id
-            ]
+            self._resolve_fleet_hop(fleet)
 
-            resolve_fleet_arrival(
-                fleet,
-                target,
+    def _resolve_fleet_hop(
+        self,
+        fleet: Fleet,
+    ) -> None:
+        target = self.systems[fleet.target_id]
+        final_hop = (
+            fleet.route_index
+            >= len(fleet.route) - 1
+        )
+
+        if final_hop:
+            resolve_fleet_arrival(fleet, target)
+            self._remove_fleet(fleet)
+            return
+
+        if target.owner_id != fleet.owner_id:
+            attacking_remaining, defending_remaining = (
+                resolve_combat(
+                    fleet.ships,
+                    target.ships,
+                )
             )
 
-            if fleet in self.fleets:
-                self.fleets.remove(fleet)
+            fleet.ships = attacking_remaining
+
+            if (
+                defending_remaining <= 0.01
+                and attacking_remaining > 0.01
+            ):
+                target.owner_id = fleet.owner_id
+                target.ships = 0.0
+            else:
+                target.ships = defending_remaining
+
+            if fleet.ships <= 0.01:
+                self._remove_fleet(fleet)
+                return
+
+        fleet.source_id = fleet.target_id
+        fleet.route_index += 1
+        fleet.target_id = fleet.route[
+            fleet.route_index
+        ]
+        fleet.progress = 0.0
+
+    def _remove_fleet(
+        self,
+        fleet: Fleet,
+    ) -> None:
+        if fleet in self.fleets:
+            self.fleets.remove(fleet)
 
     def _update_empire_status(self) -> None:
         for empire in self.empires:
