@@ -1,6 +1,7 @@
 import pygame
 
 from . import config
+from .camera import Camera
 from .galaxy import Galaxy
 
 
@@ -8,8 +9,10 @@ class PlayerController:
     def __init__(
         self,
         galaxy: Galaxy,
+        camera: Camera,
     ):
         self.galaxy = galaxy
+        self.camera = camera
         self.selected_system_id: int | None = None
         self.hovered_system_id: int | None = None
 
@@ -37,9 +40,11 @@ class PlayerController:
         self,
         dt: float,
     ) -> None:
-        hovered = self.galaxy.system_at(
+        world_position = self.camera.screen_to_world(
             pygame.mouse.get_pos()
         )
+
+        hovered = self.galaxy.system_at(world_position)
 
         self.hovered_system_id = (
             None
@@ -66,17 +71,13 @@ class PlayerController:
             elif event.button == 3:
                 self._right_click(event.pos)
 
-            elif event.button == 4:
-                self.increase_send_percent()
-
-            elif event.button == 5:
-                self.decrease_send_percent()
-
     def _left_click(
         self,
         position: tuple[int, int],
     ) -> None:
-        system = self.galaxy.system_at(position)
+        system = self.galaxy.system_at(
+            self.camera.screen_to_world(position)
+        )
 
         if system is None:
             self.selected_system_id = None
@@ -102,7 +103,9 @@ class PlayerController:
             )
             return
 
-        target = self.galaxy.system_at(position)
+        target = self.galaxy.system_at(
+            self.camera.screen_to_world(position)
+        )
 
         if target is None:
             return

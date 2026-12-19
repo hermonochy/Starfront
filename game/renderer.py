@@ -1,6 +1,7 @@
 import pygame
 
 from . import config
+from .camera import Camera
 from .galaxy import Galaxy
 from .player import PlayerController
 
@@ -9,8 +10,10 @@ class Renderer:
     def __init__(
         self,
         screen: pygame.Surface,
+        camera: Camera,
     ):
         self.screen = screen
+        self.camera = camera
 
         self.font = pygame.font.Font(None, 22)
         self.small_font = pygame.font.Font(None, 18)
@@ -26,35 +29,37 @@ class Renderer:
     ) -> None:
         self.screen.fill(config.BACKGROUND)
 
-        self._draw_background_stars(galaxy)
+        self._draw_background_stars()
         self._draw_hyperlanes(galaxy, player)
         self._draw_fleets(galaxy)
         self._draw_systems(galaxy, player)
-        self._draw_top_bar(
-            galaxy,
-            player,
-            paused,
-            speed,
-        )
+        self._draw_top_bar(galaxy, player, paused, speed)
         self._draw_bottom_bar(galaxy, player)
         self._draw_game_state(galaxy)
 
-    def _draw_background_stars(
-        self,
-        galaxy: Galaxy,
-    ) -> None:
-        rng = galaxy.rng
-        state = rng.getstate()
-        rng.seed(12345)
+    @property
+    def width(self) -> int:
+        return self.screen.get_width()
 
-        for _ in range(160):
-            x = rng.randint(0, config.WIDTH - 1)
-            y = rng.randint(
-                config.TOP_BAR_HEIGHT,
-                config.HEIGHT
-                - config.BOTTOM_BAR_HEIGHT,
-            )
-            brightness = rng.randint(35, 90)
+    @property
+    def height(self) -> int:
+        return self.screen.get_height()
+
+    def _draw_background_stars(self) -> None:
+        for index in range(160):
+            x = (index * 7919) % config.WIDTH
+            y = (index * 104729) % config.HEIGHT
+            brightness = 35 + (index * 37) % 56
+
+            point = self.camera.world_to_screen((x, y))
+
+            if (
+                point.x < -2
+                or point.y < -2
+                or point.x > self.width + 2
+                or point.y > self.height + 2
+            ):
+                continue
 
             pygame.draw.circle(
                 self.screen,
@@ -63,11 +68,9 @@ class Renderer:
                     brightness,
                     brightness + 15,
                 ),
-                (x, y),
+                point,
                 1,
             )
-
-        rng.setstate(state)
 
     def _draw_hyperlanes(
         self,
@@ -95,6 +98,9 @@ class Renderer:
                 )
             )
 
+            start = self.camera.world_to_screen(first.pos)
+            end = self.camera.world_to_screen(second.pos)
+
             pygame.draw.line(
                 self.screen,
                 (
@@ -102,8 +108,8 @@ class Renderer:
                     if highlighted
                     else config.LANE_COLOR
                 ),
-                first.pos,
-                second.pos,
+                start,
+                end,
                 3 if highlighted else 1,
             )
 
@@ -112,30 +118,32 @@ class Renderer:
         galaxy: Galaxy,
     ) -> None:
         for fleet in galaxy.fleets:
-            source = galaxy.systems[
-                fleet.source_id
-            ]
-            target = galaxy.systems[
-                fleet.target_id
-            ]
+            source = galaxy.systems[fleet.source_id]
+            target = galaxy.systems[fleet.target_id]
 
-            position = source.pos.lerp(
+            world_position = source.pos.lerp(
                 target.pos,
                 min(1.0, fleet.progress),
             )
 
-            color = galaxy.empires[
-                fleet.owner_id
-            ].color
+            position = self.camera.world_to_screen(
+                world_position
+            )
+
+            color = galaxy.empires[fleet.owner_id].color
+            radius = max(3, round(5 * self.camera.zoom))
 
             pygame.draw.circle(
                 self.screen,
                 color,
                 position,
-                5,
+                radius,
             )
 
-            direction = target.pos - source.pos
+            direction = (
+                self.camera.world_to_screen(target.pos)
+                - self.camera.world_to_screen(source.pos)
+            )
 
             if direction.length_squared() > 0:
                 direction = direction.normalize()
@@ -145,16 +153,17 @@ class Renderer:
                     direction.x,
                 )
 
-                tip = position + direction * 9
+                scale = self.camera.zoom
+                tip = position + direction * 9 * scale
                 left = (
                     position
-                    - direction * 5
-                    + perpendicular * 5
+                    - direction * 5 * scale
+                    + perpendicular * 5 * scale
                 )
                 right = (
                     position
-                    - direction * 5
-                    - perpendicular * 5
+                    - direction * 5 * scale
+                    - perpendicular * 5 * scale
                 )
 
                 pygame.draw.polygon(
@@ -171,10 +180,7 @@ class Renderer:
 
             self.screen.blit(
                 label,
-                (
-                    position.x + 8,
-                    position.y - 8,
-                ),
+                (position.x + 8, position.y - 8),
             )
 
     def _draw_systems(
@@ -189,16 +195,26 @@ class Renderer:
                 color = config.NEUTRAL_COLOR
                 radius = config.STAR_RADIUS
             else:
-                color = galaxy.empires[
-                    system.owner_id
-                ].color
+                color = galaxy.empires[system.owner_id].color
                 radius = config.OWNED_STAR_RADIUS
+
+            zoom = self.camera.zoom
+            radius = max(3, round(radius * zoom))
+            position = self.camera.world_to_screen(system.pos)
+
+            if (
+                position.x < -40
+                or position.y < -40
+                or position.x > self.width + 40
+                or position.y > self.height + 40
+            ):
+                continue
 
             if system.id in valid_targets:
                 pygame.draw.circle(
                     self.screen,
                     config.VALID_TARGET_COLOR,
-                    system.pos,
+                    position,
                     radius + 8,
                     1,
                 )
@@ -207,7 +223,7 @@ class Renderer:
                 pygame.draw.circle(
                     self.screen,
                     (190, 200, 220),
-                    system.pos,
+                    position,
                     radius + 5,
                     1,
                 )
@@ -216,7 +232,7 @@ class Renderer:
                 pygame.draw.circle(
                     self.screen,
                     config.SELECTION_COLOR,
-                    system.pos,
+                    position,
                     radius + 10,
                     3,
                 )
@@ -224,14 +240,14 @@ class Renderer:
             pygame.draw.circle(
                 self.screen,
                 config.STAR_CORE_COLOR,
-                system.pos,
+                position,
                 radius + 2,
             )
 
             pygame.draw.circle(
                 self.screen,
                 color,
-                system.pos,
+                position,
                 radius,
             )
 
@@ -244,8 +260,8 @@ class Renderer:
             self.screen.blit(
                 ship_text,
                 (
-                    system.pos.x + radius + 5,
-                    system.pos.y - 8,
+                    position.x + radius + 5,
+                    position.y - 8,
                 ),
             )
 
@@ -259,28 +275,19 @@ class Renderer:
         pygame.draw.rect(
             self.screen,
             config.PANEL,
-            (
-                0,
-                0,
-                config.WIDTH,
-                config.TOP_BAR_HEIGHT,
-            ),
+            (0, 0, self.width, config.TOP_BAR_HEIGHT),
         )
 
         state = "PAUSED" if paused else "RUNNING"
 
-        title = self.font.render(
-            "STARFRONT",
-            True,
-            config.TEXT,
-        )
-
+        title = self.font.render("STARFRONT", True, config.TEXT)
         self.screen.blit(title, (18, 12))
 
         status = self.small_font.render(
             (
                 f"{state}   "
                 f"Speed {speed:g}x   "
+                f"Zoom {self.camera.zoom:.1f}x   "
                 f"Send {player.send_percent}%"
             ),
             True,
@@ -294,9 +301,7 @@ class Renderer:
         )
 
         player_ships = int(
-            galaxy.empire_ship_count(
-                config.PLAYER_ID
-            )
+            galaxy.empire_ship_count(config.PLAYER_ID)
         )
 
         stats = self.small_font.render(
@@ -305,26 +310,25 @@ class Renderer:
                 f"Your ships: {player_ships}"
             ),
             True,
-            galaxy.empires[
-                config.PLAYER_ID
-            ].color,
+            galaxy.empires[config.PLAYER_ID].color,
         )
 
         self.screen.blit(
             stats,
-            stats.get_rect(
-                midtop=(config.WIDTH // 2, 14)
-            ),
+            stats.get_rect(midtop=(self.width // 2, 14)),
         )
 
         controls = self.tiny_font.render(
             (
                 "Left click: select   "
                 "Right click: send to any reachable system   "
-                "Wheel: fleet %   "
+                "Wheel: zoom   "
+                "Drag: pan   "
+                "1-4: fleet %   "
                 "Space: pause   "
                 "+/-: speed   "
-                "R: new game"
+                "R: new game   "
+                "F11: fullscreen"
             ),
             True,
             config.MUTED_TEXT,
@@ -332,9 +336,7 @@ class Renderer:
 
         self.screen.blit(
             controls,
-            controls.get_rect(
-                midtop=(config.WIDTH // 2, 40)
-            ),
+            controls.get_rect(midtop=(self.width // 2, 40)),
         )
 
     def _draw_bottom_bar(
@@ -342,33 +344,23 @@ class Renderer:
         galaxy: Galaxy,
         player: PlayerController,
     ) -> None:
-        y = config.HEIGHT - config.BOTTOM_BAR_HEIGHT
+        y = self.height - config.BOTTOM_BAR_HEIGHT
 
         pygame.draw.rect(
             self.screen,
             config.PANEL,
-            (
-                0,
-                y,
-                config.WIDTH,
-                config.BOTTOM_BAR_HEIGHT,
-            ),
+            (0, y, self.width, config.BOTTOM_BAR_HEIGHT),
         )
 
         pygame.draw.line(
             self.screen,
             config.LANE_COLOR,
             (0, y),
-            (config.WIDTH, y),
+            (self.width, y),
             2,
         )
 
-        self._draw_selection_panel(
-            galaxy,
-            player,
-            y,
-        )
-
+        self._draw_selection_panel(galaxy, player, y)
         self._draw_empire_panel(galaxy, y)
 
         if player.message:
@@ -382,8 +374,8 @@ class Renderer:
                 message,
                 message.get_rect(
                     midbottom=(
-                        config.WIDTH // 2,
-                        config.HEIGHT - 8,
+                        self.width // 2,
+                        self.height - 8,
                     )
                 ),
             )
@@ -406,9 +398,7 @@ class Renderer:
             system = galaxy.systems[selected_id]
 
             reachable = len(
-                galaxy.reachable_system_ids(
-                    selected_id
-                )
+                galaxy.reachable_system_ids(selected_id)
             )
 
             lines = [
@@ -433,18 +423,11 @@ class Renderer:
                 else self.small_font
             )
 
-            surface = font.render(
-                line,
-                True,
-                color,
-            )
+            surface = font.render(line, True, color)
 
             self.screen.blit(
                 surface,
-                (
-                    18,
-                    y + 10 + index * 20,
-                ),
+                (18, y + 10 + index * 20),
             )
 
     def _draw_empire_panel(
@@ -452,7 +435,7 @@ class Renderer:
         galaxy: Galaxy,
         y: int,
     ) -> None:
-        x = config.WIDTH - 320
+        x = self.width - 320
 
         heading = self.font.render(
             "GALACTIC POWERS",
@@ -460,22 +443,13 @@ class Renderer:
             config.TEXT,
         )
 
-        self.screen.blit(
-            heading,
-            (x, y + 12),
-        )
+        self.screen.blit(heading, (x, y + 12))
 
-        for index, empire in enumerate(
-            galaxy.empires
-        ):
-            systems = galaxy.empire_system_count(
-                empire.id
-            )
+        for index, empire in enumerate(galaxy.empires):
+            systems = galaxy.empire_system_count(empire.id)
 
             ships = int(
-                galaxy.empire_ship_count(
-                    empire.id
-                )
+                galaxy.empire_ship_count(empire.id)
             )
 
             color = (
@@ -484,7 +458,9 @@ class Renderer:
                 else config.MUTED_TEXT
             )
 
-            marker = "YOU" if empire.is_player else "AI"
+            marker = (
+                "YOU" if empire.is_player else "AI"
+            )
 
             text = (
                 f"{empire.name} [{marker}]  "
@@ -492,18 +468,11 @@ class Renderer:
                 f"{ships} ships"
             )
 
-            surface = self.tiny_font.render(
-                text,
-                True,
-                color,
-            )
+            surface = self.tiny_font.render(text, True, color)
 
             self.screen.blit(
                 surface,
-                (
-                    x,
-                    y + 38 + index * 14,
-                ),
+                (x, y + 38 + index * 14),
             )
 
     def _draw_game_state(
@@ -514,9 +483,7 @@ class Renderer:
             self._draw_end_screen(
                 "VICTORY",
                 "You control the galaxy.",
-                galaxy.empires[
-                    config.PLAYER_ID
-                ].color,
+                galaxy.empires[config.PLAYER_ID].color,
             )
 
         elif galaxy.player_defeated():
@@ -533,44 +500,33 @@ class Renderer:
         color: tuple[int, int, int],
     ) -> None:
         overlay = pygame.Surface(
-            (
-                config.WIDTH,
-                config.HEIGHT,
-            ),
+            (self.width, self.height),
             pygame.SRCALPHA,
         )
 
         overlay.fill((0, 0, 0, 175))
         self.screen.blit(overlay, (0, 0))
 
-        title = self.huge_font.render(
-            heading,
-            True,
-            color,
-        )
+        title = self.huge_font.render(heading, True, color)
 
         self.screen.blit(
             title,
             title.get_rect(
                 center=(
-                    config.WIDTH // 2,
-                    config.HEIGHT // 2 - 35,
+                    self.width // 2,
+                    self.height // 2 - 35,
                 )
             ),
         )
 
-        description = self.font.render(
-            subtitle,
-            True,
-            config.TEXT,
-        )
+        description = self.font.render(subtitle, True, config.TEXT)
 
         self.screen.blit(
             description,
             description.get_rect(
                 center=(
-                    config.WIDTH // 2,
-                    config.HEIGHT // 2 + 20,
+                    self.width // 2,
+                    self.height // 2 + 20,
                 )
             ),
         )
@@ -585,8 +541,8 @@ class Renderer:
             restart,
             restart.get_rect(
                 center=(
-                    config.WIDTH // 2,
-                    config.HEIGHT // 2 + 55,
+                    self.width // 2,
+                    self.height // 2 + 55,
                 )
             ),
         )
